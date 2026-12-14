@@ -1,12 +1,19 @@
 version: 0.2
+
 phases:
   build:
     commands:
-      - echo "Packaging PHP app"
-      - sed -i 's/\r$//' scripts/*.sh
+      - echo "Validating PHP deployment files"
+      - test -f index.php
+      - test -f appspec.yml
+      - test -d scripts
+      - find scripts -maxdepth 1 -type f -name '*.sh' -print -exec bash -n {} \;
       - chmod +x scripts/*.sh
+      - echo "Build validation completed"
+
 artifacts:
   files:
     - index.php
     - appspec.yml
-    - scripts/**/*
+    - scripts/*.sh
+  discard-paths: no
