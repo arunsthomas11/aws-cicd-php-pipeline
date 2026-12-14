@@ -1,20 +1,10 @@
 # AWS CI/CD Deployment for a PHP Application
 
-A hands-on AWS project for learning how to package and deploy a PHP application to an Amazon EC2 Linux instance using AWS CodeCommit, AWS CodeBuild and AWS CodeDeploy.
+A hands-on project demonstrating how to package and deploy a PHP application to a Linux Amazon EC2 instance using **AWS CodeCommit, AWS CodeBuild and AWS CodeDeploy**.
 
-> **Project status: In progress.** The repository currently contains the PHP application and the initial CodeBuild and CodeDeploy configuration files. The deployment scripts referenced by the CodeDeploy configuration are not present yet, so a successful deployment is not currently verified.
+> **Project status: Implementation files added; AWS deployment still needs to be configured and tested.** The repository contains the application, build specification, CodeDeploy manifest and deployment scripts. A successful end-to-end AWS deployment has not yet been verified.
 
-## Project goal
-
-The intended workflow is to:
-
-1. Store the PHP application and deployment configuration in source control.
-2. Use AWS CodeBuild to prepare a deployment revision.
-3. Deliver that revision to AWS CodeDeploy.
-4. Use CodeDeploy lifecycle hooks to install prerequisites and manage the Apache service on an EC2 instance.
-5. Verify that the PHP application is available through the web server.
-
-## Intended architecture
+## Architecture
 
 ```text
 Developer
@@ -25,14 +15,14 @@ AWS CodeCommit
    v
 AWS CodeBuild
    |
-   | Build/package revision
+   | Validate and package revision
    v
-Deployment artifact (for example, Amazon S3)
+Build artifact (typically stored in S3)
    |
    v
 AWS CodeDeploy
    |
-   | Deployment lifecycle hooks
+   | Lifecycle hooks
    v
 Amazon EC2 (Linux)
    |
@@ -43,91 +33,103 @@ Apache + PHP
 PHP application
 ```
 
-**Important:** This repository does not currently contain an AWS CodePipeline definition. CodeCommit, CodeBuild and CodeDeploy therefore need to be configured and connected separately, or an orchestration mechanism such as CodePipeline must be added. The artifact hand-off from CodeBuild to CodeDeploy also needs to be configured.
+**Pipeline note:** This repository does not include a CodePipeline definition. Configure CodeBuild and CodeDeploy as separate services with an artifact hand-off, or add AWS CodePipeline to orchestrate source, build and deployment stages.
 
-## Current repository contents
+## Repository structure
 
 ```text
 aws-cicd-php-pipeline/
 ├── index.php
 ├── buildspec.yml
 ├── appspec.yml
+├── scripts/
+│   ├── install_dependencies.sh
+│   ├── stop_server.sh
+│   ├── start_server.sh
+│   └── validate_service.sh
 └── README.md
 ```
 
-### File responsibilities
-
-| File | Purpose |
-|---|---|
-| `index.php` | Simple PHP page used to verify the deployment |
-| `buildspec.yml` | CodeBuild build and artifact instructions |
-| `appspec.yml` | CodeDeploy file mapping and lifecycle hook configuration |
-| `README.md` | Project documentation |
-
 ## AWS services and tools
 
-| Service / tool | Intended use |
+| Service / tool | Purpose |
 |---|---|
-| AWS CodeCommit | Source-code repository |
-| AWS CodeBuild | Build and package the deployment revision |
-| AWS CodeDeploy | Deploy the revision to EC2 |
-| Amazon EC2 | Linux deployment target |
-| Apache HTTP Server | Serve the PHP application |
+| AWS CodeCommit | Stores application source and deployment files |
+| AWS CodeBuild | Validates and packages the deployment revision |
+| AWS CodeDeploy | Deploys the revision and runs lifecycle hooks |
+| Amazon EC2 | Hosts the PHP application |
+| Apache HTTP Server | Serves the application |
 | PHP | Application runtime |
-| Bash | Automate server setup and deployment tasks |
+| Bash | Automates installation and service management |
 
-## Current configuration
+## How the deployment works
 
-### CodeBuild
+1. Push the application and deployment files to the configured CodeCommit repository.
+2. CodeBuild reads `buildspec.yml`, checks required files and validates shell-script syntax.
+3. CodeBuild publishes `index.php`, `appspec.yml` and the scripts as an artifact.
+4. CodeDeploy receives that artifact and deploys it to the EC2 instance.
+5. CodeDeploy runs the configured lifecycle hooks.
+6. The validation hook checks that the application responds successfully over localhost HTTP.
 
-The current `buildspec.yml`:
+## Deployment scripts
 
-- Runs commands during the build phase.
-- Attempts to normalize line endings and make shell scripts executable.
-- Declares `index.php`, `appspec.yml` and files under `scripts/` as build artifacts.
+| Script | CodeDeploy lifecycle event | Responsibility |
+|---|---|---|
+| `stop_server.sh` | ApplicationStop | Stops Apache if its service is present |
+| `install_dependencies.sh` | BeforeInstall | Installs Apache, PHP and curl using apt, dnf or yum |
+| `start_server.sh` | ApplicationStart | Enables and restarts Apache |
+| `validate_service.sh` | ValidateService | Retries a localhost HTTP request and fails deployment if it cannot get a successful response |
 
-**Known issue:** the build commands reference `scripts/*.sh`, but the repository currently has no `scripts/` directory. The build will fail when the shell cannot find files matching that path. Add the referenced scripts or revise the buildspec before running the build.
+The scripts support common Debian/Ubuntu and Amazon Linux package managers. Confirm the EC2 operating system and package availability before deployment.
 
-### CodeDeploy
+## Configuration files
 
-The current `appspec.yml`:
+### buildspec.yml
 
+The CodeBuild specification:
+- Confirms that the PHP application, AppSpec file and scripts directory exist.
+- Runs Bash syntax checks against deployment scripts.
+- Marks scripts as executable.
+- Packages the application, AppSpec file and scripts into the build artifact.
+
+### appspec.yml
+
+The CodeDeploy manifest:
 - Copies `index.php` to `/var/www/html/`.
-- Defines these lifecycle hooks:
-  - `ApplicationStop` → `scripts/stop_server.sh`
-  - `BeforeInstall` → `scripts/install_dependencies.sh`
-  - `ApplicationStart` → `scripts/start_server.sh`
+- Runs the stop, dependency-installation and start scripts.
+- Runs a final service validation hook.
+- Uses root for system package and service-management operations.
 
-**Known issue:** all three hook scripts are currently missing. CodeDeploy will not be able to run the configured hooks until those files are added to the deployment revision.
+## Setup checklist
 
-## Work remaining
+- [ ] Create or select an EC2 Linux instance and configure its security group for the required web and administration access.
+- [ ] Install and verify the CodeDeploy agent on the instance.
+- [ ] Attach an EC2 instance profile with permissions to access the deployment revision.
+- [ ] Create the CodeDeploy service role.
+- [ ] Create a CodeDeploy application and EC2 deployment group.
+- [ ] Create a CodeBuild project with this repository as its source.
+- [ ] Configure CodeBuild to publish its output artifact to S3.
+- [ ] Configure CodeDeploy to deploy that artifact to the EC2 deployment group.
+- [ ] Trigger a build and deployment.
+- [ ] Verify the application using the EC2 public DNS name or IP address.
+- [ ] Capture successful build/deployment evidence and add it to the repository.
 
-- [ ] Add and test the three shell scripts referenced by `appspec.yml`.
-- [ ] Update `buildspec.yml` so it succeeds with the actual repository contents and packages every required deployment file.
-- [ ] Configure CodeBuild's source and output artifact location.
-- [ ] Configure CodeDeploy's application, deployment group, service role and EC2 target.
-- [ ] Install and verify the CodeDeploy agent on the EC2 instance.
-- [ ] Attach an EC2 instance profile with the permissions needed to access the deployment revision.
-- [ ] Connect the CodeBuild output to CodeDeploy, manually or through AWS CodePipeline.
-- [ ] Deploy the application and verify it over HTTP.
-- [ ] Add deployment screenshots, logs and troubleshooting notes after a successful run.
+## Security considerations
 
-## Security and operational considerations
+- Never commit AWS access keys, passwords or other secrets.
+- Use least-privilege IAM permissions for CodeBuild, CodeDeploy and the EC2 instance profile.
+- Restrict inbound security-group rules to the ports and trusted source ranges required.
+- Use HTTPS for a production-facing application.
+- Review CodeBuild and CodeDeploy logs when a build or lifecycle hook fails.
 
-- Follow least-privilege IAM permissions for build, deployment and EC2 roles.
-- Do not commit AWS access keys, passwords or other secrets to the repository.
-- Restrict inbound EC2 security-group access to the required web and administration ports.
-- Keep the operating system and Apache/PHP packages updated.
-- Review deployment logs when a lifecycle hook or deployment fails.
+## Learning outcomes
 
-## Learning objectives
-
-- Understand the roles of CodeCommit, CodeBuild and CodeDeploy.
-- Write and troubleshoot a CodeBuild `buildspec.yml`.
-- Configure CodeDeploy with an `appspec.yml` and lifecycle hooks.
-- Automate Linux service management with Bash.
-- Deploy and troubleshoot a PHP application on EC2.
-- Understand IAM roles, deployment artifacts and basic AWS operations.
+- AWS CI/CD service integration and deployment artifacts.
+- CodeBuild configuration with `buildspec.yml`.
+- CodeDeploy lifecycle events and `appspec.yml`.
+- Linux package management and systemd service administration.
+- Bash scripting and deployment troubleshooting.
+- Basic IAM and EC2 operations.
 
 ## Author
 
